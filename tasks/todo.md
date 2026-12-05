@@ -144,3 +144,54 @@ Full spec: `.plans/matchup-recommender-spec.md`
 - Tests: 18 pass across the three test files.
 - Browser check: like, un-like, dislike, reset, card click with autoplay, and rejection of bad
   requests all work. The test ratings were deleted afterwards.
+
+---
+
+# Realistic fighters, fluid movement, page redesign
+
+Full spec: `.plans/realistic-fighters-spec.md`
+
+## Plan
+- [x] Find CC0 character and fight animations; list sources, licences and sizes; get OK to download.
+- [x] Prototype: one rigged fighter doing walk, jab and kick. Screenshots, then wait for approval.
+- [x] Replace the stick figures: corner gear, height, bulk, mirroring, name labels.
+- [x] Drive clips from the timeline with time-warping, crossfades and IK; hand-key missing moves.
+- [x] Ragdoll on the skeleton for KOs.
+- [x] Octagon, lighting and camera finish moment.
+- [x] Page redesign (broadcast style) with UI motion and reduced-motion support.
+- [x] Browser checks, tests, review section.
+
+### Prototype checkpoint (waiting for approval)
+- Assets: Mesh2Motion (CC0, commit 342da14) model and 33 clips in `static/assets/human/`; Barlow fonts
+  in `static/assets/fonts/`; GLTFLoader, BufferGeometryUtils and meshopt_decoder from three.js 0.160.0.
+- `static/prototype.html` + `prototype.js` (temporary): two fighters in the new octagon doing walk, jab,
+  cross and roundhouse with hit reactions. `web.py` now serves .html, .glb and .ttf files.
+- Not confirmed to be motion capture. Rough so far: soft trunk edges, featureless face.
+
+## Review
+- `static/fighter.js`: loads the CC0 rigged model, paints trunks and gloves in corner colours, samples
+  clips, bends the skeleton to the hand-authored joint poses, and does two-bone IK on arms and legs.
+- `static/octagon.js`: canvas mat, chain-link fence, padded rails and corner posts, soft shadows.
+- `static/fight.js`: stick figures replaced. Spline movement between timeline frames, planted stepping
+  feet, step-in on strikes, IK onto the target at the event time, crossfades, ragdoll driving the body,
+  contact flash, name labels, slow motion and push-in at the finish.
+- Page: `static/page.css`, tale of the tape, odds bars, Barlow fonts, short UI transitions with a
+  reduced-motion fallback. `web.py` adds each fighter's weight class to the timeline (body width).
+- `timeline.py` unchanged. 20 tests pass (new `test_web.py`).
+- Prototype files and unused clips removed; 9 clips are used.
+
+### Different from the spec
+- Footwork uses planted stepping feet under the guard stance, not walk/strafe clips (those slide and
+  drop the guard).
+- Only some movement comes from clips: guard, jab, cross, hook (lead-hand clip swung wide with IK),
+  roundhouse (also used for leg and head kicks), defend, hit reactions, victory, idle. The pack's
+  `melee-hook` and `punch-*` clips were dropped (sword-like lunge; different stance).
+- Knee, takedown, sprawl, clinch, ground work, submission and tap are the earlier hand-authored poses
+  applied to the new body, so they look stiffer than the striking.
+- The clips are not confirmed to be motion capture.
+
+### Checked / not checked
+- Checked in the browser: KO (hook, ragdoll), submission (takedown, ground, tap), decision, like and
+  un-like, autoplay, 375px width, no console errors. The user's saved rating was left unchanged.
+- Not verified: 60 fps in live playback (the preview pane throttles frames; posing and drawing a frame
+  took about 0.5 ms of script time), and the reduced-motion setting.

@@ -39,8 +39,11 @@ Detailed fight stats and fighter profiles (used for fighter styles, the 3D repla
 for f in ufc_fight_stats.csv ufc_fighter_tott.csv ufc_fight_details.csv; do curl -sSfL -o "data/$f" "https://raw.githubusercontent.com/Greco1899/scrape_ufc_stats/main/$f"; done
 ```
 
-Then run the web page with `python3 web.py` (http://127.0.0.1:8000) and the tests with `python3 -m unittest test_timeline test_styles test_recommender`.
+Then run the web page with `python3 web.py` (http://127.0.0.1:8000) and the tests with `python3 -m unittest test_timeline test_styles test_recommender test_web`.
 The matchup recommender is explained in [docs/recommender.md](docs/recommender.md).
+
+The 3D fighter model and animation clips in `static/assets/human/` are CC0, from
+[Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app) (commit `342da14`). The Barlow fonts are under the Open Font License.
 
 ## Features (Flow of project)
 use the oldest 80% of fights as the training data, the newest 20% as the validation and the testing will be up to the user input done in the CLI

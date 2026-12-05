@@ -5,59 +5,74 @@ from urllib.parse import parse_qs, urlparse
 
 import recommender
 from model import load_model
-from simulate import N_TRIALS, find_fighter, load_fights, simulate
+from simulate import N_TRIALS, find_fighter, get_weight_class, load_fights, simulate
 from styles import build_styles
 from timeline import build_timeline, fighter_stats
 
 HOST, PORT = "127.0.0.1", 8000
 STATIC_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "static")
-CONTENT_TYPES = {".js": "text/javascript", ".css": "text/css"}
+CONTENT_TYPES = {".js": "text/javascript", ".css": "text/css",
+                 ".glb": "model/gltf-binary", ".ttf": "font/ttf"}
 METHODS = ("KO/TKO", "Submission", "Decision")
 
 PAGE = """<!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UFC Fight Simulator</title>
-<style>
-  body {{ font-family: system-ui, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 16px; }}
-  input, button {{ font-size: 16px; padding: 8px; margin: 0 8px 8px 0; }}
-  table {{ border-collapse: collapse; width: 100%; }}
-  th, td {{ text-align: left; padding: 8px; border-bottom: 1px solid #ddd; }}
-  td button {{ font-size: 14px; padding: 4px 10px; margin: 0; }}
-  .error {{ color: #b00020; }}
-</style>
+<link rel="stylesheet" href="/static/page.css">
 <script type="importmap">
 {{"imports": {{"three": "/static/vendor/three.module.js",
               "three/addons/": "/static/vendor/addons/",
               "cannon-es": "/static/vendor/cannon-es.js"}}}}
 </script>
 <script type="module" src="/static/fight.js"></script>
-<h1>UFC Fight Simulator</h1>
-<form>
-  <input name="f1" list="fighters" placeholder="Fighter 1 (red)" value="{f1}" required>
-  <input name="f2" list="fighters" placeholder="Fighter 2 (blue)" value="{f2}" required>
-  <button>Simulate</button>
+<main>
+<h1>UFC fight simulator</h1>
+<form class="matchup">
+  <label class="red">Red corner
+    <input name="f1" list="fighters" placeholder="Fighter name" value="{f1}" required></label>
+  <span class="versus">vs</span>
+  <label class="blue">Blue corner
+    <input name="f2" list="fighters" placeholder="Fighter name" value="{f2}" required></label>
+  <button class="primary">Simulate</button>
 </form>
 <datalist id="fighters">{options}</datalist>
 {result}
 <div id="viewer"></div>
+</main>
 """
 
-def render_result(f1, f2, fights, model, state):
+def tale_of_the_tape(red, blue, styles):
+    """The two fighters side by side: height, reach, stance and style, mirrored per corner."""
+    def corner(name):
+        s = styles[name]
+        return {"Height": f"{s['height']:.0f} cm", "Reach": f"{s['reach']:.0f} cm",
+                "Stance": s["stance"].capitalize(), "Style": ", ".join(s["tags"])}
+    left, right = corner(red), corner(blue)
+    rows = "".join(f'<tr><td>{escape(left[k])}</td><th scope="row">{k}</th><td>{escape(right[k])}</td></tr>' for k in left)
+    return (f'<table class="tape"><thead><tr><th scope="col" class="red">{escape(red)}</th><td></td>'
+            f'<th scope="col" class="blue">{escape(blue)}</th></tr></thead><tbody>{rows}</tbody></table>')
+
+def render_result(f1, f2, fights, model, state, styles):
     try:
         weight_class, results = simulate(f1, f2, fights, model, state)
     except (ValueError, KeyError) as e:
-        return f'<p class="error">{escape(str(e))}</p>'
+        return f'<p class="error">{escape(str(e))}. Pick a name from the suggestions.</p>'
+    red, blue = find_fighter(f1, fights), find_fighter(f2, fights)
     rows = "".join(
-        f"<tr><td>{prob:.1%}</td><td>{escape(winner)}</td><td>{escape(method)}</td><td>{rnd}</td>"
+        f'<tr class="{"red" if winner == red else "blue"}"><td class="odds">{prob:.1%}'
+        f'<span class="bar" style="--share:{prob / results[0][0]:.3f}"></span></td>'
+        f"<td>{escape(winner)}</td><td>{escape(method)}</td><td>{rnd}</td>"
         f'<td><button class="play" data-winner="{escape(winner)}" data-method="{escape(method)}"'
         f' data-round="{rnd}">Play</button></td></tr>'
         for prob, winner, method, rnd in results
     )
-    return (f"<h2>Weight class: {escape(weight_class)}</h2>"
-            f"<p>Top {len(results)} outcomes from {N_TRIALS:,} simulated bouts</p>"
-            f"<table><tr><th>Probability</th><th>Winner</th><th>Method</th><th>Round</th><th>Watch</th></tr>"
-            f"{rows}</table>")
+    return (tale_of_the_tape(red, blue, styles) +
+            f"<h2>{escape(weight_class)} outcomes</h2>"
+            f'<p class="muted">The {len(results)} most common of {N_TRIALS:,} simulated bouts</p>'
+            f'<table class="outcomes"><thead><tr><th>Chance</th><th>Winner</th><th>Method</th><th>Round</th>'
+            f'<th><span class="sr">Watch</span></th></tr></thead><tbody>{rows}</tbody></table>')
 
 def make_timeline(query, fights, stats, styles):
     arg = lambda k: query.get(k, [""])[0].strip()
@@ -67,7 +82,10 @@ def make_timeline(query, fights, stats, styles):
     if winner not in (red, blue) or method not in METHODS or not 1 <= rnd <= 5:
         raise ValueError("Invalid winner, method or round")
     seed = int(arg("seed")) if arg("seed") else random.randrange(1_000_000)
-    return build_timeline(red, blue, winner, method, rnd, stats, styles, fights, seed)
+    timeline = build_timeline(red, blue, winner, method, rnd, stats, styles, fights, seed)
+    for corner, name in (("red", red), ("blue", blue)):
+        timeline["profiles"][corner]["weight_class"] = get_weight_class(name, fights)[0]
+    return timeline
 
 def check_fight(args, fights):
     """Validated (fighter_a, fighter_b, method, round) from request values."""
@@ -137,7 +155,7 @@ def main():
             if url.path == "/":
                 f1 = query.get("f1", [""])[0].strip()
                 f2 = query.get("f2", [""])[0].strip()
-                result = render_result(f1, f2, fights, model, state) if f1 and f2 else ""
+                result = render_result(f1, f2, fights, model, state, styles) if f1 and f2 else ""
                 body = PAGE.format(f1=escape(f1), f2=escape(f2), options=options, result=result)
                 self.send(200, "text/html; charset=utf-8", body.encode())
             elif url.path == "/timeline":
