@@ -3,6 +3,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import recommender
 from model import load_model
 from simulate import N_TRIALS, find_fighter, load_fights, simulate
 from styles import build_styles
@@ -68,11 +69,36 @@ def make_timeline(query, fights, stats, styles):
     seed = int(arg("seed")) if arg("seed") else random.randrange(1_000_000)
     return build_timeline(red, blue, winner, method, rnd, stats, styles, fights, seed)
 
+def check_fight(args, fights):
+    """Validated (fighter_a, fighter_b, method, round) from request values."""
+    a, b = find_fighter(str(args.get("f1", "")), fights), find_fighter(str(args.get("f2", "")), fights)
+    method, rnd = str(args.get("method", "")), int(args.get("round", 0))
+    if a == b or method not in METHODS or not 1 <= rnd <= 5:
+        raise ValueError("Invalid fighters, method or round")
+    return a, b, method, rnd
+
+def recommendations(args, fights, engine):
+    """The rating of the watched fight (if given) and the current recommendation cards."""
+    rating = recommender.current_rating(*check_fight(args, fights)) if args.get("f1") else 0
+    return {"rating": rating, "recommendations": engine.recommend(recommender.load_feedback())}
+
+def save_rating(args, fights, engine):
+    if args.get("action") == "reset":
+        recommender.reset()
+    else:
+        a, b, method, rnd = check_fight(args, fights)
+        rating = int(args.get("rating", 0))
+        if rating not in (-1, 0, 1):
+            raise ValueError("Invalid rating")
+        recommender.rate(a, b, method, rnd, int(args.get("seed", 0)), rating)
+    return recommendations(args, fights, engine)
+
 def main():
     fights = load_fights()
     model, state = load_model()
     stats = fighter_stats(fights)
     styles = build_styles(fights)
+    engine = recommender.Recommender(fights, styles, model, state)
     names = sorted({f["fighter_a"] for f in fights} | {f["fighter_b"] for f in fights})
     options = "".join(f'<option value="{escape(n)}">' for n in names)
 
@@ -84,6 +110,27 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
+        def send_json(self, make_body):
+            try:
+                body, status = make_body(), 200
+            except (ValueError, KeyError, TypeError) as e:
+                body, status = {"error": str(e)}, 400
+            self.send(status, "application/json", json.dumps(body).encode())
+
+        def do_POST(self):
+            # requiring JSON stops other websites from posting ratings to this local server
+            if urlparse(self.path).path != "/feedback" or self.headers.get("Content-Type") != "application/json":
+                self.send_error(404)
+                return
+            length = min(int(self.headers.get("Content-Length", 0)), 10_000)
+            raw = self.rfile.read(length)
+            def make_body():
+                args = json.loads(raw)
+                if not isinstance(args, dict):
+                    raise ValueError("Expected a JSON object")
+                return save_rating(args, fights, engine)
+            self.send_json(make_body)
+
         def do_GET(self):
             url = urlparse(self.path)
             query = parse_qs(url.query)
@@ -94,11 +141,9 @@ def main():
                 body = PAGE.format(f1=escape(f1), f2=escape(f2), options=options, result=result)
                 self.send(200, "text/html; charset=utf-8", body.encode())
             elif url.path == "/timeline":
-                try:
-                    body, status = make_timeline(query, fights, stats, styles), 200
-                except (ValueError, KeyError) as e:
-                    body, status = {"error": str(e)}, 400
-                self.send(status, "application/json", json.dumps(body).encode())
+                self.send_json(lambda: make_timeline(query, fights, stats, styles))
+            elif url.path == "/recommend":
+                self.send_json(lambda: recommendations({k: v[0] for k, v in query.items()}, fights, engine))
             elif url.path.startswith("/static/"):
                 path = os.path.realpath(os.path.join(STATIC_DIR, url.path[len("/static/"):]))
                 if not path.startswith(STATIC_DIR + os.sep) or not os.path.isfile(path):

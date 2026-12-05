@@ -428,11 +428,20 @@ function buildViewer(host) {
       #fv .stats th:first-child, #fv .stats td:first-child { text-align: left; }
       #fv .stats .tags { font-weight: 400; font-size: 11px; opacity: .8; }
       #fv .hint { bottom: 10px; right: 10px; opacity: .7; }
-      #fc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 40px; }
+      #fc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
       #fc button { font-size: 14px; padding: 5px 10px; margin: 0; }
       #fc button.on { background: #333; color: #fff; }
       #fc input[type=range] { flex: 1 1 100%; margin: 4px 0; }
       #fc .seed { margin-left: auto; color: #666; font-size: 13px; }
+      #fr { display: flex; gap: 6px; align-items: center; }
+      #fr button, #cards button { font-size: 14px; padding: 5px 10px; margin: 0; }
+      #fr button.on { background: #333; color: #fff; }
+      #fr .reset { margin-left: auto; }
+      #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 12px 0 40px; }
+      #cards h3 { grid-column: 1 / -1; margin: 4px 0 0; font-size: 16px; }
+      #cards .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; font-size: 13px; line-height: 1.5; }
+      #cards .card b { display: block; font-size: 15px; }
+      #cards .card button { margin-top: 8px; }
     </style>
     <div id="fv">
       <div class="hud clock"></div>
@@ -445,7 +454,14 @@ function buildViewer(host) {
       ${SPEEDS.map(s => `<button class="speed" data-speed="${s}">${s}x</button>`).join('')}
       <button class="replay">Replay</button>
       <span class="seed"></span>
-    </div>`;
+    </div>
+    <div id="fr">
+      <span>Enjoy this fight?</span>
+      <button class="rate" data-rating="1">👍 Like</button>
+      <button class="rate" data-rating="-1">👎 Dislike</button>
+      <button class="reset">Reset my taste</button>
+    </div>
+    <div id="cards"></div>`;
   const box = host.querySelector('#fv');
   const width = box.clientWidth;
 
@@ -517,6 +533,15 @@ function buildViewer(host) {
   host.querySelector('.replay').addEventListener('click', () => { V.g = 0; setPlaying(true); });
   host.querySelectorAll('.speed').forEach(b => b.addEventListener('click', () => setSpeed(+b.dataset.speed)));
   V.scrub.addEventListener('input', () => { V.g = +V.scrub.value; });
+  host.querySelectorAll('.rate').forEach(b => b.addEventListener('click', () => {
+    const rating = b.classList.contains('on') ? 0 : +b.dataset.rating;     // clicking the active thumb removes it
+    sendFeedback({ ...watched(), seed: F.data.seed, rating });
+  }));
+  host.querySelector('.reset').addEventListener('click', () => sendFeedback({ ...watched(), action: 'reset' }));
+  host.querySelector('#cards').addEventListener('click', ev => {
+    const b = ev.target.closest('button');
+    if (b) location.href = `/?${new URLSearchParams({ f1: b.dataset.a, f2: b.dataset.b, autoplay: 1 })}`;
+  });
   window.addEventListener('resize', () => {
     const w = V.box.clientWidth;
     V.renderer.setSize(w, VIEW_H);
@@ -584,8 +609,31 @@ function updateHud() {
   if (V.statsHtml !== html) { V.stats.innerHTML = html; V.statsHtml = html; }
 }
 
+// ---------- ratings and recommendations ----------
+const watched = () => ({ f1: F.data.fighters.red, f2: F.data.fighters.blue, method: F.data.method, round: F.data.round });
+
+async function showTaste(request) {
+  const fight = F;
+  const res = await request;
+  const data = await res.json();
+  if (!V || F !== fight || !res.ok) return;      // another fight was loaded meanwhile, or the request failed
+  V.host.querySelectorAll('.rate').forEach(b => b.classList.toggle('on', +b.dataset.rating === data.rating));
+  const cards = data.recommendations.map(r => `
+    <div class="card">
+      <b>${esc(r.fighter_a)} vs ${esc(r.fighter_b)}</b>
+      <div>${esc(r.division)} · ${esc(r.winner)} ${Math.round(r.probability * 100)}%</div>
+      <div>${r.tags_a.map(esc).join(' · ')}<br>vs ${r.tags_b.map(esc).join(' · ')}</div>
+      <div><i>${esc(r.why)}</i></div>
+      <button data-a="${esc(r.fighter_a)}" data-b="${esc(r.fighter_b)}">Watch this matchup</button>
+    </div>`).join('');
+  V.host.querySelector('#cards').innerHTML = cards ? `<h3>Recommended for you</h3>${cards}` : '';
+}
+const sendFeedback = body => showTaste(fetch('/feedback', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+
 function load(data) {
   prepare(data);
+  showTaste(fetch(`/recommend?${new URLSearchParams(watched())}`));
   V.g = 0;
   V.follow = true;
   V.scrub.max = F.end;
@@ -613,3 +661,11 @@ document.addEventListener('click', async ev => {
   load(data);
   host.scrollIntoView({ behavior: 'smooth' });
 });
+
+// Arriving from a recommendation card: play the most likely outcome (the first row) straight away.
+const pageParams = new URLSearchParams(location.search);
+if (pageParams.has('autoplay')) {
+  pageParams.delete('autoplay');
+  history.replaceState(null, '', `?${pageParams}`);
+  document.querySelector('button.play')?.click();
+}

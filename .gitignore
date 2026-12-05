@@ -3,3 +3,4 @@ data/model.pkl
 data/ufc_fight_stats.csv
 data/ufc_fighter_tott.csv
 data/ufc_fight_details.csv
+data/feedback.csv

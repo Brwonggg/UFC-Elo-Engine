@@ -113,3 +113,34 @@ Untouched: `elo.py`, `simulate.py`.
   timestamp can be earlier than the start time, giving a negative time step.
 - Browser check: KO (ragdoll stays in the cage, hand raised), submission (takedown, ground,
   tap) and decision (bell, hand raised) all work, with no console errors.
+
+---
+
+# Matchup recommender
+
+Full spec: `.plans/matchup-recommender-spec.md`
+
+## Plan
+- [x] `recommender.py`: pair features, similarity, eligible candidates, ranking, "why" text, feedback CSV.
+- [x] `test_recommender.py`: unit tests.
+- [x] `web.py`: `POST /feedback` and `GET /recommend`.
+- [x] `static/fight.js`: thumbs, reset button, 3 cards, click to simulate and autoplay.
+- [x] `evaluate_recommender.py`: compare recommendations with random picks.
+- [x] `docs/recommender.md`: explain every design choice.
+- [x] Add `data/feedback.csv` to `.gitignore`; check in the browser; add a review section.
+
+## Review
+- `recommender.py`: pair features (mean and gap of the 7 style sliders), nearest-likes taste with a
+  near-copy dislike penalty, 644 eligible fighters and 19,038 unfought same-division matchups, ranking
+  70% style plus 10% each odds closeness, star power and finish likelihood; feedback saved to
+  `data/feedback.csv` (gitignored).
+- `web.py`: `GET /recommend` and `POST /feedback` (JSON only, inputs validated).
+- `static/fight.js`: like/dislike toggle, reset, 3 cards; a card click simulates and autoplays.
+- `docs/recommender.md`: each design choice, alternatives, limits and interview questions.
+- `evaluate_recommender.py` (200 sampled likes), recommended vs random: style similarity 0.878 vs
+  0.733, odds closeness 0.916 vs 0.722, star percentile 0.828 vs 0.502. Cost: 245 vs 514 unique
+  fighters shown, so highly rated fighters recur. These metrics are what the ranking optimises, so
+  they don't show a person will enjoy the picks.
+- Tests: 18 pass across the three test files.
+- Browser check: like, un-like, dislike, reset, card click with autoplay, and rejection of bad
+  requests all work. The test ratings were deleted afterwards.
