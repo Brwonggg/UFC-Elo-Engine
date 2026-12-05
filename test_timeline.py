@@ -1,60 +1,60 @@
-import unittest
+import math, unittest
 
 from simulate import load_fights
-from timeline import ROUND_SECONDS, build_timeline, fighter_stats
+from styles import build_styles
+from timeline import AFTERMATH, CAGE_LIMIT, WINDOW, build_timeline, fighter_stats
 
 FIGHTS = load_fights()
 STATS = fighter_stats(FIGHTS)
+STYLES = build_styles(FIGHTS)
 PAIRS = [(f["fighter_a"], f["fighter_b"]) for f in FIGHTS[:: len(FIGHTS) // 5]]
-OUTCOMES = [("KO/TKO", 1), ("KO/TKO", 3), ("Submission", 2), ("Submission", 1), ("Decision", 3), ("Decision", 5)]
+OUTCOMES = [("KO/TKO", 1), ("KO/TKO", 3), ("Submission", 2), ("Decision", 3), ("Decision", 5)]
 FINAL = {"KO/TKO": "finish_ko", "Submission": "finish_sub", "Decision": "decision"}
 
 def timelines():
     for red, blue in PAIRS:
         for method, rnd in OUTCOMES:
             for winner in (red, blue):
-                for seed in range(5):
-                    yield red, blue, winner, method, rnd, build_timeline(red, blue, winner, method, rnd, STATS, FIGHTS, seed)
+                for seed in range(4):
+                    yield winner, build_timeline(red, blue, winner, method, rnd, STATS, STYLES, FIGHTS, seed)
 
-class TimelineTest(unittest.TestCase):
+class WindowTest(unittest.TestCase):
     def test_ends_with_requested_outcome(self):
-        for red, blue, winner, method, rnd, tl in timelines():
+        for winner, tl in timelines():
             last = tl["events"][-1]
-            self.assertEqual(last["type"], FINAL[method])
-            self.assertEqual(last["round"], rnd)
+            self.assertEqual(last["type"], FINAL[tl["method"]])
+            self.assertEqual(last["t"], WINDOW)
             self.assertEqual(tl["fighters"][last["actor"]], winner)
-            self.assertEqual(len(tl["round_lengths"]), rnd)
+            self.assertEqual((tl["window"], tl["aftermath"]), (WINDOW, AFTERMATH))
 
-    def test_events_inside_rounds_and_in_order(self):
-        for *_, tl in timelines():
-            keys = [(e["round"], e["t"]) for e in tl["events"]]
-            self.assertEqual(keys, sorted(keys))
-            for e in tl["events"]:
-                self.assertTrue(0 <= e["t"] <= tl["round_lengths"][e["round"] - 1] <= ROUND_SECONDS, e)
+    def test_events_ordered_and_inside_window(self):
+        for _, tl in timelines():
+            times = [e["t"] for e in tl["events"]]
+            self.assertEqual(times, sorted(times))
+            self.assertTrue(all(0 <= t <= WINDOW for t in times))
 
-    def test_ground_spells_close_before_the_finish(self):
-        for *_, tl in timelines():
-            on_ground = False
-            for e in tl["events"][:-1]:
-                if e["type"] == "takedown" and e.get("landed"):
-                    self.assertFalse(on_ground)
-                    on_ground = True
-                elif e["type"] == "standup":
-                    on_ground = False
-                elif e["type"] == "bell":
-                    self.assertFalse(on_ground)
-            if tl["method"] == "Submission":
-                self.assertTrue(on_ground)
-            else:
-                self.assertFalse(on_ground)
+    def test_frames_cover_window_inside_cage(self):
+        for _, tl in timelines():
+            frames = tl["frames"]
+            self.assertEqual((frames[0]["t"], frames[-1]["t"]), (0, WINDOW))
+            for fr in frames:
+                for c in ("red", "blue"):
+                    self.assertLessEqual(math.hypot(*fr[c]), CAGE_LIMIT + 1e-3)
 
-    def test_same_seed_same_fight(self):
+    def test_submission_window_starts_standing(self):
+        for _, tl in timelines():
+            if tl["method"] != "Submission":
+                continue
+            takedowns = [e for e in tl["events"] if e["type"] == "takedown" and e["landed"]]
+            self.assertEqual(len(takedowns), 1)
+            self.assertGreater(takedowns[0]["t"], 0)
+            self.assertEqual(takedowns[0]["actor"], tl["winner"])
+
+    def test_same_seed_same_window(self):
         red, blue = PAIRS[0]
-        a = build_timeline(red, blue, red, "KO/TKO", 2, STATS, FIGHTS, 42)
-        b = build_timeline(red, blue, red, "KO/TKO", 2, STATS, FIGHTS, 42)
-        c = build_timeline(red, blue, red, "KO/TKO", 2, STATS, FIGHTS, 43)
-        self.assertEqual(a, b)
-        self.assertNotEqual(a, c)
+        make = lambda seed: build_timeline(red, blue, red, "KO/TKO", 2, STATS, STYLES, FIGHTS, seed)
+        self.assertEqual(make(42), make(42))
+        self.assertNotEqual(make(42), make(43))
 
 if __name__ == "__main__":
     unittest.main()

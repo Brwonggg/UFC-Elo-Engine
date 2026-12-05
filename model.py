@@ -2,20 +2,38 @@ import csv, os, pickle, random
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import accuracy_score, log_loss
 from elo import update_rating, BASE_RATING, DEFAULT_RD
+from styles import DEFAULT_HEIGHT, DEFAULT_REACH, clock_seconds, load_fight_stats, load_profiles
 
 FIGHTS_CSV = os.path.join(os.path.dirname(__file__), "data", "fights.csv")
 MODEL_PKL = os.path.join(os.path.dirname(__file__), "data", "model.pkl")
 STATS = ["str", "td", "kd", "sub"]
+DETAIL = ["sig_att", "sig_land", "td_att", "ctrl", "clinch", "ground"]   # from the detailed fight stats
+USE_DETAIL_FEATURES = True
 
-def new_fighter():
-    """Starting pre-fight state: Glicko rating/RD + empty stat accumulators."""
+def new_fighter(profile=None):
+    """Starting pre-fight state: Glicko rating/RD + empty stat accumulators + height/reach."""
+    profile = profile or {}
     return {"elo": BASE_RATING, "rd": DEFAULT_RD,
-            "n": 0, "str": 0, "td": 0, "kd": 0, "sub": 0}
+            "n": 0, "str": 0, "td": 0, "kd": 0, "sub": 0,
+            "secs": 0, **dict.fromkeys(DETAIL, 0),
+            "height": profile.get("height") or DEFAULT_HEIGHT, "reach": profile.get("reach") or DEFAULT_REACH}
+
+def detail_rates(s):
+    """Output per minute, accuracy, takedown attempts per 15 min, control share, clinch/ground share."""
+    if not s["secs"]:
+        return [0.0] * 6
+    land = max(1, s["sig_land"])
+    return [s["sig_att"] / s["secs"] * 60, s["sig_land"] / max(1, s["sig_att"]), s["td_att"] / s["secs"] * 900,
+            s["ctrl"] / s["secs"], s["clinch"] / land, s["ground"] / land]
 
 def features(sa, sb):
     """Diff vector (fighter_a - fighter_b) from two pre-fight states."""
     avg = lambda s, k: s[k] / s["n"] if s["n"] else 0.0
-    return [sa["elo"] - sb["elo"], sa["rd"] - sb["rd"]] + [avg(sa, k) - avg(sb, k) for k in STATS]
+    base = [sa["elo"] - sb["elo"], sa["rd"] - sb["rd"]] + [avg(sa, k) - avg(sb, k) for k in STATS]
+    if not USE_DETAIL_FEATURES:
+        return base
+    da, db = detail_rates(sa), detail_rates(sb)
+    return base + [x - y for x, y in zip(da, db)] + [sa["reach"] - sb["reach"], sa["height"] - sb["height"]]
 
 def build_dataset():
     """Replay every fight in date order, capturing each bout's PRE-fight diffs.
@@ -25,13 +43,14 @@ def build_dataset():
     with open(FIGHTS_CSV, newline="", encoding="utf-8") as f:
         fights = sorted(csv.DictReader(f), key=lambda r: r["date"])
 
+    details, profiles = load_fight_stats(), load_profiles()
     state, X, y = {}, [], []
     for fight in fights:
         a, b, winner = fight["fighter_a"], fight["fighter_b"], fight["winner"]
         if winner == "nc":
             continue
-        sa = state.setdefault(a, new_fighter())
-        sb = state.setdefault(b, new_fighter())
+        sa = state.setdefault(a, new_fighter(profiles.get(a)))
+        sb = state.setdefault(b, new_fighter(profiles.get(b)))
 
         if winner != "draw":
             X.append(features(sa, sb))
@@ -42,10 +61,16 @@ def build_dataset():
         sa["elo"], sa["rd"] = update_rating(ra, rda, rb, rdb, score_a)
         sb["elo"], sb["rd"] = update_rating(rb, rdb, ra, rda, 1 - score_a)
 
-        for s, side in ((sa, "a"), (sb, "b")):
+        per = details.get(fight["fight_id"], {})
+        secs = (int(fight["round"]) - 1) * 300 + clock_seconds(fight["time"])
+        for s, side, name in ((sa, "a", a), (sb, "b", b)):
             s["n"] += 1
             for k in STATS:
                 s[k] += int(fight[f"{k}_{side}"])
+            if name in per:
+                s["secs"] += secs
+                for k in DETAIL:
+                    s[k] += per[name][k]
 
     return X, y, state
 
@@ -81,7 +106,8 @@ def train():
 
 def load_model():
     """Return (model, state), retraining only if the cache is missing or stale."""
-    if os.path.exists(MODEL_PKL) and os.path.getmtime(MODEL_PKL) >= os.path.getmtime(FIGHTS_CSV):
+    newest_input = max(os.path.getmtime(FIGHTS_CSV), os.path.getmtime(__file__))
+    if os.path.exists(MODEL_PKL) and os.path.getmtime(MODEL_PKL) >= newest_input:
         with open(MODEL_PKL, "rb") as f:
             return pickle.load(f)
     model, state = train()

@@ -32,6 +32,15 @@ The evaluation framework (how you measure if recommendations are actually good)
 
 ## Running The Project(pip install)
 
+Detailed fight stats and fighter profiles (used for fighter styles, the 3D replay and the model) come from
+[Greco1899/scrape_ufc_stats](https://github.com/Greco1899/scrape_ufc_stats) (GPL-3.0) and are not committed. Download them into `data/`:
+
+```bash
+for f in ufc_fight_stats.csv ufc_fighter_tott.csv ufc_fight_details.csv; do curl -sSfL -o "data/$f" "https://raw.githubusercontent.com/Greco1899/scrape_ufc_stats/main/$f"; done
+```
+
+Then run the web page with `python3 web.py` (http://127.0.0.1:8000) and the tests with `python3 -m unittest test_timeline test_styles`.
+
 ## Features (Flow of project)
 use the oldest 80% of fights as the training data, the newest 20% as the validation and the testing will be up to the user input done in the CLI
 

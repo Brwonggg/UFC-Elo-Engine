@@ -64,3 +64,52 @@ Downloading the two libraries needs your OK (from npm, pinned versions).
   work, and the console shows no errors.
 - Known limit: ground positions are readable but tangled from some camera angles; orbit the
   camera to see them clearly.
+
+---
+
+# Realistic movement and pacing
+
+Full spec: `.plans/fight-movement-spec.md`
+
+## Plan
+- [x] Scraper: parse fight-detail pages (attempts, target, position, td attempts, control time)
+      and fighter pages (height, reach, stance); resumable full re-scrape. Parsing tests use saved HTML.
+- [x] Run the re-scrape (about 7,600 pages, roughly an hour or more, in the background).
+- [x] `timeline.py`: style sliders plus missing-data fallbacks; tests.
+- [x] `timeline.py`: 20-second window state machine (circle, probe, pressure, circle off,
+      feint, trap, exchange, clinch) with movement keyframes; window tests.
+- [x] `static/fight.js`: real-time 1x, planted steps with bounce, cage limits, height/stance,
+      style tags; remove the ticker, round jumps and corners; add a Replay button.
+- [x] `model.py`: new difference features; compare log-loss on the same split, keep only if better.
+- [x] Check a KO, a submission and a decision in the browser; add a review section.
+
+Untouched: `elo.py`, `simulate.py`.
+
+## Review
+- **Data source changed.** ufcstats changed its anti-bot check, and working around it is off-limits,
+  so the richer stats now come from the public Greco1899/scrape_ufc_stats CSVs (GPL-3.0). They are
+  downloaded into `data/`, listed in `.gitignore`, and the download command is in the README.
+  `scraper.py` is unchanged. Instead of adding columns to fights.csv, a new `styles.py` reads those
+  CSVs directly. Every fight in fights.csv matches, and 1,866 of 1,879 fighters have a profile.
+- `styles.py`: 7 style sliders (percentile ranks from 0 to 1), per-second rates, height, reach,
+  stance and up to 3 style tags. Missing data falls back to weight-class averages or 0.5.
+- `timeline.py`: simulates only the final 20 s, beat by beat (0.4 s ticks), using a per-fighter
+  state machine (circle, probe, pressure, circle off, feint, trap, clinch). Strike and takedown
+  attempts follow real rates. KO: the winner closes the distance in the last 3.5 s. Submission:
+  the window starts standing, then a takedown at 5 s, a submission attempt and the tap.
+- `static/fight.js`: plays in real time at 1x (speeds 0.25x, 0.5x, 1x). Feet are planted and step
+  one at a time, knees use two-bone IK, fighters bounce at 2.2 Hz, and there's a clinch pose. Height
+  scales each figure and southpaws are mirrored. Style tags show in the HUD. The ticker, round jumps
+  and corners are removed, and a Replay button is added. The KO ragdoll is softer and now stays
+  inside the cage.
+- `model.py`: adds 8 features (output, accuracy, takedown attempts, control share, clinch and
+  ground share, reach and height differences). On the same chronological split, log-loss improved
+  from 0.718 to 0.701 and accuracy from 0.543 to 0.558, so they are kept. The model cache also
+  refreshes now when `model.py` changes.
+- Tests: 10 pass across `test_timeline.py` (window shape) and `test_styles.py` (parsing, sliders,
+  fallbacks). The scraper-parsing tests became CSV-parsing tests because the scraper no longer
+  supplies this data.
+- Bug fixed on the way: the viewer could freeze on first load, because the browser's frame
+  timestamp can be earlier than the start time, giving a negative time step.
+- Browser check: KO (ragdoll stays in the cage, hand raised), submission (takedown, ground,
+  tap) and decision (bell, hand raised) all work, with no console errors.

@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 from model import load_model
 from simulate import N_TRIALS, find_fighter, load_fights, simulate
+from styles import build_styles
 from timeline import build_timeline, fighter_stats
 
 HOST, PORT = "127.0.0.1", 8000
@@ -57,7 +58,7 @@ def render_result(f1, f2, fights, model, state):
             f"<table><tr><th>Probability</th><th>Winner</th><th>Method</th><th>Round</th><th>Watch</th></tr>"
             f"{rows}</table>")
 
-def make_timeline(query, fights, stats):
+def make_timeline(query, fights, stats, styles):
     arg = lambda k: query.get(k, [""])[0].strip()
     red, blue = find_fighter(arg("f1"), fights), find_fighter(arg("f2"), fights)
     winner = find_fighter(arg("winner"), fights)
@@ -65,12 +66,13 @@ def make_timeline(query, fights, stats):
     if winner not in (red, blue) or method not in METHODS or not 1 <= rnd <= 5:
         raise ValueError("Invalid winner, method or round")
     seed = int(arg("seed")) if arg("seed") else random.randrange(1_000_000)
-    return build_timeline(red, blue, winner, method, rnd, stats, fights, seed)
+    return build_timeline(red, blue, winner, method, rnd, stats, styles, fights, seed)
 
 def main():
     fights = load_fights()
     model, state = load_model()
     stats = fighter_stats(fights)
+    styles = build_styles(fights)
     names = sorted({f["fighter_a"] for f in fights} | {f["fighter_b"] for f in fights})
     options = "".join(f'<option value="{escape(n)}">' for n in names)
 
@@ -93,7 +95,7 @@ def main():
                 self.send(200, "text/html; charset=utf-8", body.encode())
             elif url.path == "/timeline":
                 try:
-                    body, status = make_timeline(query, fights, stats), 200
+                    body, status = make_timeline(query, fights, stats, styles), 200
                 except (ValueError, KeyError) as e:
                     body, status = {"error": str(e)}, 400
                 self.send(status, "application/json", json.dumps(body).encode())
